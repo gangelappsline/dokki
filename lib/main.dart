@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -8,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:image/image.dart' as img;
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+
+import 'onboarding_page.dart';
+import 'splash_page.dart';
+import 'store.dart';
 
 const accent = Color(0xFF2FA36A);
 void main() => runApp(const DokkiApp());
@@ -29,105 +30,23 @@ class DokkiApp extends StatelessWidget {
             colorScheme: ColorScheme.fromSeed(seedColor: accent),
             scaffoldBackgroundColor: const Color(0xFFF7F8F7),
             appBarTheme: const AppBarTheme(backgroundColor: Color(0xFFF7F8F7))),
-        home: const HomePage(),
+        home: SplashPage(homeBuilder: (store) => HomePage(store: store)),
       );
 }
 
-class Scan {
-  String id, name;
-  List<String>
-      pages; // Nombres relativos, nunca rutas externas ni content URIs.
-  Scan(this.id, this.name, this.pages);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'pages': pages};
-  factory Scan.fromJson(Map<String, dynamic> j) => Scan(j['id'] as String,
-      j['name'] as String, List<String>.from(j['pages'] as List));
-}
-
-class Output {
-  String name, file;
-  Output(this.name, this.file);
-  Map<String, dynamic> toJson() => {'name': name, 'file': file};
-  factory Output.fromJson(Map<String, dynamic> j) =>
-      Output(j['name'] as String, j['file'] as String);
-}
-
-class Store {
-  late Directory root;
-  final scans = <Scan>[];
-  final outputs = <Output>[];
-  Future<void> init() async {
-    root = Directory(
-        p.join((await getApplicationDocumentsDirectory()).path, 'dokki'));
-    await root.create(recursive: true);
-    final index = File(p.join(root.path, 'index.json'));
-    if (await index.exists()) {
-      final data =
-          jsonDecode(await index.readAsString()) as Map<String, dynamic>;
-      scans.addAll((data['scans'] as List)
-          .map((e) => Scan.fromJson(Map<String, dynamic>.from(e as Map))));
-      outputs.addAll((data['outputs'] as List)
-          .map((e) => Output.fromJson(Map<String, dynamic>.from(e as Map))));
-    }
-  }
-
-  File file(String name) => File(p.join(root.path, name));
-  Future<void> save() async {
-    final temp = file('index.tmp');
-    await temp.writeAsString(
-        jsonEncode({
-          'scans': scans.map((e) => e.toJson()).toList(),
-          'outputs': outputs.map((e) => e.toJson()).toList()
-        }),
-        flush: true);
-    final index = file('index.json');
-    if (await index.exists()) await index.delete();
-    await temp.rename(index.path);
-  }
-
-  Future<void> deleteScan(Scan scan) async {
-    for (final page in scan.pages) {
-      final f = file(page);
-      if (await f.exists()) await f.delete();
-    }
-    scans.remove(scan);
-    await save();
-  }
-
-  Future<void> deleteOutput(Output output) async {
-    final f = file(output.file);
-    if (await f.exists()) await f.delete();
-    outputs.remove(output);
-    await save();
-  }
-}
-
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final Store store;
+  const HomePage({super.key, required this.store});
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  final store = Store();
-  bool loading = true;
+  late final Store store = widget.store;
+  bool loading = false;
   int tab = 0, limit = 5;
   final selected = <String>{};
   String format = 'pdf';
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      await store.init();
-    } catch (e) {
-      _error('No se pudo abrir la biblioteca: $e');
-    }
-    if (mounted) setState(() => loading = false);
-  }
-
   void _error(String text) {
     if (mounted)
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -157,51 +76,155 @@ class _HomePageState extends State<HomePage> {
         .readAsBytes();
   }
 
-  Future<void> _scan({bool pdfOnly = false}) async {
-    // El plugin abre su propia actividad; el resultado puede ser null al cancelar.
+  /// Pide permiso de cámara; si está denegado ofrece abrir Ajustes.
+  Future<bool> _cameraOk() async {
     final status = await Permission.camera.request();
-    if (!status.isGranted) {
-      _error('Se necesita permiso de cámara para escanear.');
+    if (status.isGranted) return true;
+    if (!mounted) return false;
+    final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: const Text('Permiso de cámara'),
+                content: const Text(
+                    'Dokki necesita la cámara para escanear. Puedes activarla en Ajustes.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancelar')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Abrir ajustes'))
+                ]));
+    if (open == true) await openAppSettings();
+    return false;
+  }
+
+  Future<void> _scanPdfDirect() async {
+    if (!await _cameraOk()) return;
+    await _busy(() async {
+      final result =
+          await FlutterDocScanner().getScannedDocumentAsPdf(page: limit);
+      if (result == null) return;
+      final filename = '${DateTime.now().microsecondsSinceEpoch}.pdf';
+      await store
+          .file(filename)
+          .writeAsBytes(await _uriBytes(result.pdfUri), flush: true);
+      store.outputs.add(Output('Escaneo PDF', filename));
+      await store.save();
+      if (mounted) setState(() => tab = 3);
+    });
+  }
+
+  /// Flujo principal: crea una carpeta, escanea y pregunta si hay más
+  /// documentos. Al terminar pide el nombre y el formato (PDF o Word).
+  Future<void> _startDocumentFlow() async {
+    if (!await _cameraOk()) return;
+    final folder = Folder(DateTime.now().microsecondsSinceEpoch.toString(),
+        'Carpeta ${store.folders.length + 1}');
+    final scans = <Scan>[];
+    while (true) {
+      final scan = await _captureScan(folder, scans.length + 1);
+      if (scan == null) break; // Cancelado por el usuario o sin páginas.
+      scans.add(scan);
+      if (!mounted) return;
+      final more = await _askYesNo('¿Desea escanear un nuevo documento?',
+          'Sí, escanear otro', 'No, terminar');
+      if (!more) break;
+    }
+    if (scans.isEmpty) return;
+    final saved =
+        'Los escaneos quedaron guardados en "${folder.name}" dentro de Escaneos.';
+    final name = await _name('Documento ${store.outputs.length + 1}',
+        title: 'Nombre del documento', action: 'Siguiente');
+    if (name == null) {
+      _error(saved);
+      return;
+    }
+    final fmt = await _askFormat();
+    if (fmt == null) {
+      _error(saved);
       return;
     }
     await _busy(() async {
-      if (pdfOnly) {
-        final result =
-            await FlutterDocScanner().getScannedDocumentAsPdf(page: limit);
-        if (result == null) return;
-        final filename = '${DateTime.now().microsecondsSinceEpoch}.pdf';
-        await store
-            .file(filename)
-            .writeAsBytes(await _uriBytes(result.pdfUri), flush: true);
-        store.outputs.add(Output('Escaneo PDF', filename));
-        await store.save();
-        if (mounted) setState(() => tab = 3);
-      } else {
-        final result =
-            await FlutterDocScanner().getScannedDocumentAsImages(page: limit);
-        if (result == null || result.images.isEmpty) return;
-        final id = DateTime.now().microsecondsSinceEpoch.toString();
-        final pages = <String>[];
-        try {
-          for (var i = 0; i < result.images.length; i++) {
-            final name = '${id}_$i.jpg';
-            await store
-                .file(name)
-                .writeAsBytes(await _uriBytes(result.images[i]), flush: true);
-            pages.add(name);
-          }
-          store.scans.add(Scan(id, 'Escaneo ${store.scans.length + 1}', pages));
-          await store.save();
-        } catch (_) {
-          for (final name in pages) {
-            await store.file(name).delete();
-          }
-          rethrow;
-        }
-        if (mounted) setState(() => tab = 1);
-      }
+      final pages = scans.expand((s) => s.pages).toList();
+      final filename = await _render(pages, fmt);
+      store.outputs.add(Output(name, filename));
+      await store.save();
     });
+    if (mounted) setState(() => tab = 3);
   }
+
+  /// Captura un escaneo dentro de la carpeta. Devuelve null si se cancela.
+  Future<Scan?> _captureScan(Folder folder, int number) async {
+    final result =
+        await FlutterDocScanner().getScannedDocumentAsImages(page: limit);
+    if (!mounted || result == null || result.images.isEmpty) return null;
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final pages = <String>[];
+    final scan = Scan(id, 'Documento $number', pages, folder: folder.id);
+    setState(() => loading = true);
+    try {
+      for (var i = 0; i < result.images.length; i++) {
+        final name = '${id}_$i.jpg';
+        await store
+            .file(name)
+            .writeAsBytes(await _uriBytes(result.images[i]), flush: true);
+        pages.add(name);
+      }
+      if (!store.folders.contains(folder)) store.folders.add(folder);
+      store.scans.add(scan);
+      await store.save();
+      return scan;
+    } catch (e) {
+      store.scans.remove(scan);
+      if (!store.scans.any((s) => s.folder == folder.id)) {
+        store.folders.remove(folder);
+      }
+      for (final name in pages) {
+        final f = store.file(name);
+        if (await f.exists()) await f.delete();
+      }
+      _error('No se pudo completar la operación: $e');
+      return null;
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<bool> _askYesNo(String question, String yes, String no) async =>
+      await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+                  title: Text(question),
+                  content:
+                      const Text('Se guardará en la misma carpeta.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: Text(no)),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: Text(yes))
+                  ])) ??
+      false;
+
+  Future<String?> _askFormat() => showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+              title: const Text('¿En qué formato lo guardamos?'),
+              children: [
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, 'pdf'),
+                    child: const ListTile(
+                        leading: Icon(Icons.picture_as_pdf_outlined),
+                        title: Text('PDF'))),
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, 'docx'),
+                    child: const ListTile(
+                        leading: Icon(Icons.description_outlined),
+                        title: Text('Word (DOCX)'))),
+              ]));
 
   Future<void> _share(Output o) async {
     try {
@@ -211,12 +234,13 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<String?> _name(String initial) async {
+  Future<String?> _name(String initial,
+      {String title = 'Cambiar nombre', String action = 'Guardar'}) async {
     final ctrl = TextEditingController(text: initial);
     final result = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-                title: const Text('Cambiar nombre'),
+                title: Text(title),
                 content: TextField(
                     controller: ctrl,
                     autofocus: true,
@@ -228,7 +252,7 @@ class _HomePageState extends State<HomePage> {
                       child: const Text('Cancelar')),
                   FilledButton(
                       onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                      child: const Text('Guardar'))
+                      child: Text(action))
                 ]));
     ctrl.dispose();
     return result?.isEmpty == true ? null : result;
@@ -249,6 +273,53 @@ class _HomePageState extends State<HomePage> {
                         child: const Text('Eliminar'))
                   ])) ??
       false;
+  /// Genera un PDF o DOCX a partir de las rutas de página y devuelve el nombre del archivo.
+  Future<String> _render(List<String> pages, String fmt) async {
+    final filename = '${DateTime.now().microsecondsSinceEpoch}.$fmt';
+    final destination = store.file(filename);
+    try {
+      if (fmt == 'pdf') {
+        final document = pw.Document(compress: true);
+        for (final page in pages) {
+          final bytes = await store.file(page).readAsBytes();
+          final decoded = img.decodeImage(bytes);
+          if (decoded == null) throw FormatException('Imagen inválida: $page');
+          final portrait = decoded.height >= decoded.width;
+          document.addPage(pw.Page(
+              pageFormat:
+                  portrait ? PdfPageFormat.a4 : PdfPageFormat.a4.landscape,
+              margin: pw.EdgeInsets.zero,
+              build: (_) => pw.Center(
+                  child: pw.Image(pw.MemoryImage(bytes),
+                      fit: pw.BoxFit.contain))));
+        }
+        await destination.writeAsBytes(await document.save(), flush: true);
+      } else {
+        final builder = docx();
+        for (var i = 0; i < pages.length; i++) {
+          if (i > 0) builder.pageBreak();
+          final bytes = await store.file(pages[i]).readAsBytes();
+          final decoded = img.decodeImage(bytes);
+          if (decoded == null)
+            throw FormatException('Imagen inválida: ${pages[i]}');
+          // Dimensiones en puntos, ajustadas al área útil de una página A4.
+          final scale = math.min(450 / decoded.width, 680 / decoded.height);
+          builder.add(DocxImage(
+              bytes: bytes,
+              extension: 'jpg',
+              width: decoded.width * scale,
+              height: decoded.height * scale,
+              align: DocxAlign.center));
+        }
+        await DocxExporter().exportToFile(builder.build(), destination.path);
+      }
+      return filename;
+    } catch (_) {
+      if (await destination.exists()) await destination.delete();
+      rethrow;
+    }
+  }
+
   Future<void> _generate() async {
     final chosen = store.scans.where((s) => selected.contains(s.id)).toList();
     if (chosen.isEmpty) {
@@ -257,56 +328,14 @@ class _HomePageState extends State<HomePage> {
     }
     await _busy(() async {
       final pages = chosen.expand((s) => s.pages).toList();
-      final filename = '${DateTime.now().microsecondsSinceEpoch}.$format';
-      final destination = store.file(filename);
-      try {
-        if (format == 'pdf') {
-          final document = pw.Document(compress: true);
-          for (final page in pages) {
-            final bytes = await store.file(page).readAsBytes();
-            final decoded = img.decodeImage(bytes);
-            if (decoded == null)
-              throw FormatException('Imagen inválida: $page');
-            final portrait = decoded.height >= decoded.width;
-            document.addPage(pw.Page(
-                pageFormat:
-                    portrait ? PdfPageFormat.a4 : PdfPageFormat.a4.landscape,
-                margin: pw.EdgeInsets.zero,
-                build: (_) => pw.Center(
-                    child: pw.Image(pw.MemoryImage(bytes),
-                        fit: pw.BoxFit.contain))));
-          }
-          await destination.writeAsBytes(await document.save(), flush: true);
-        } else {
-          final builder = docx();
-          for (var i = 0; i < pages.length; i++) {
-            if (i > 0) builder.pageBreak();
-            final bytes = await store.file(pages[i]).readAsBytes();
-            final decoded = img.decodeImage(bytes);
-            if (decoded == null)
-              throw FormatException('Imagen inválida: ${pages[i]}');
-            // Dimensiones en puntos, ajustadas al área útil de una página A4.
-            final scale = math.min(450 / decoded.width, 680 / decoded.height);
-            builder.add(DocxImage(
-                bytes: bytes,
-                extension: 'jpg',
-                width: decoded.width * scale,
-                height: decoded.height * scale,
-                align: DocxAlign.center));
-          }
-          await DocxExporter().exportToFile(builder.build(), destination.path);
-        }
-        store.outputs.add(Output('Documento combinado', filename));
-        await store.save();
-        if (mounted)
-          setState(() {
-            selected.clear();
-            tab = 3;
-          });
-      } catch (_) {
-        if (await destination.exists()) await destination.delete();
-        rethrow;
-      }
+      final filename = await _render(pages, format);
+      store.outputs.add(Output('Documento combinado', filename));
+      await store.save();
+      if (mounted)
+        setState(() {
+          selected.clear();
+          tab = 3;
+        });
     });
   }
 
@@ -336,14 +365,14 @@ class _HomePageState extends State<HomePage> {
             'Escanea, ajusta y comparte documentos sin cuentas ni marcas de agua.'),
         const SizedBox(height: 36),
         FilledButton.icon(
-            onPressed: () => _scan(),
+            onPressed: _startDocumentFlow,
             icon: const Icon(Icons.camera_alt_outlined),
             label: const Padding(
                 padding: EdgeInsets.all(17),
                 child: Text('Escanear documento'))),
         const SizedBox(height: 12),
         OutlinedButton.icon(
-            onPressed: () => _scan(pdfOnly: true),
+            onPressed: _scanPdfDirect,
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: const Text('Escanear PDF directamente')),
         const SizedBox(height: 20),
@@ -364,6 +393,11 @@ class _HomePageState extends State<HomePage> {
             title: '${store.outputs.length} archivos generados',
             leading: const Icon(Icons.folder_outlined),
             onTap: () => setState(() => tab = 3)),
+        _tile(
+            title: 'Cómo usar Dokki y permisos',
+            leading: const Icon(Icons.school_outlined),
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => OnboardingPage(store: store)))),
       ]);
   Widget _scans() => store.scans.isEmpty
       ? const Center(child: Text('Aún no hay escaneos.'))
@@ -374,7 +408,7 @@ class _HomePageState extends State<HomePage> {
             final s = store.scans[i];
             return _tile(
                 title: s.name,
-                subtitle: '${s.pages.length} página(s) · Toca para editar',
+                subtitle: '${s.pages.length} página(s) · ${store.folderName(s.folder)} · Toca para editar',
                 leading: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: Image.file(store.file(s.pages.first),
