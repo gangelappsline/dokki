@@ -236,25 +236,10 @@ class _HomePageState extends State<HomePage> {
 
   Future<String?> _name(String initial,
       {String title = 'Cambiar nombre', String action = 'Guardar'}) async {
-    final ctrl = TextEditingController(text: initial);
     final result = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-                title: Text(title),
-                content: TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    maxLength: 70,
-                    decoration: const InputDecoration(labelText: 'Nombre')),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Cancelar')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                      child: Text(action))
-                ]));
-    ctrl.dispose();
+        builder: (_) => _NameDialog(
+            initial: initial, title: title, action: action));
     return result?.isEmpty == true ? null : result;
   }
 
@@ -697,4 +682,43 @@ class _EditPageState extends State<EditPage> {
                     'El recorte elimina el mismo porcentaje de los cuatro lados. Los cambios se guardan al pulsar Aplicar.'),
               ]));
   }
+}
+
+/// Diálogo de nombre. Es dueño de su TextEditingController y lo libera en
+/// dispose(), cuando el campo ya no está en el árbol; liberarlo tras
+/// showDialog causaba "_dependents.isEmpty" al cerrar el diálogo.
+class _NameDialog extends StatefulWidget {
+  final String initial, title, action;
+  const _NameDialog(
+      {required this.initial, required this.title, required this.action});
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+          controller: _ctrl,
+          autofocus: true,
+          maxLength: 70,
+          decoration: const InputDecoration(labelText: 'Nombre')),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar')),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+            child: Text(widget.action))
+      ]);
 }
