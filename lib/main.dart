@@ -356,7 +356,9 @@ class _HomePageState extends State<HomePage> {
               onTap: onTap));
   Widget _home() => ListView(padding: const EdgeInsets.all(24), children: [
         const SizedBox(height: 24),
-        const Icon(Icons.document_scanner_outlined, size: 90, color: accent),
+        Center(
+            child: Image.asset('assets/images/dokki_logo.png',
+                height: 190, semanticLabel: 'Logo de Dokki')),
         const SizedBox(height: 24),
         const Text('Tus documentos,\nen tus manos.',
             style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold)),
