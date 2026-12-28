@@ -103,19 +103,15 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
             opacity: _intro,
             child: ScaleTransition(
               scale: _logoScale,
-              child: ClipRRect(
-                  borderRadius: BorderRadius.circular(36),
-                  child: Image.asset('assets/icon/app_icon_512.png',
-                      width: 160, height: 160)),
+              child: Image.asset('assets/images/dokki_logo.png',
+                  height: 230, semanticLabel: 'Logo de Dokki'),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 12),
           FadeTransition(
               opacity: _intro,
-              child: const Text('Dokki',
-                  style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold))),
-          const Text('Escáner privado de documentos',
-              style: TextStyle(color: Colors.black54)),
+              child: const Text('Escáner privado de documentos',
+                  style: TextStyle(color: Colors.black54))),
           const SizedBox(height: 48),
           Row(
               mainAxisSize: MainAxisSize.min,

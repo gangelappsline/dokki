@@ -58,20 +58,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Widget _slide({
-    required IconData icon,
+    IconData? icon,
+    Widget? visual,
     required String title,
     required String body,
     List<Widget> extra = const [],
   }) =>
       ListView(padding: const EdgeInsets.fromLTRB(28, 24, 28, 16), children: [
         Center(
-            child: Container(
-                width: 120,
-                height: 120,
-                decoration: BoxDecoration(
-                    color: _accent.withValues(alpha: 0.12),
-                    shape: BoxShape.circle),
-                child: Icon(icon, size: 60, color: _accent))),
+            child: visual ??
+                Container(
+                    width: 120,
+                    height: 120,
+                    decoration: BoxDecoration(
+                        color: _accent.withValues(alpha: 0.12),
+                        shape: BoxShape.circle),
+                    child: Icon(icon, size: 60, color: _accent))),
         const SizedBox(height: 32),
         Text(title,
             textAlign: TextAlign.center,
@@ -148,7 +150,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
   Widget build(BuildContext context) {
     final slides = [
       _slide(
-        icon: Icons.document_scanner_outlined,
+        visual: Image.asset('assets/images/dokki_logo.png',
+            height: 200, semanticLabel: 'Logo de Dokki'),
         title: 'Bienvenido a Dokki',
         body:
             'Escanea documentos con la cámara y compártelos como PDF o Word. Sin cuentas, anuncios ni marcas de agua.',
