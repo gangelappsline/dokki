@@ -5,10 +5,12 @@ import 'dart:typed_data';
 import 'package:docx_creator/docx_creator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -225,6 +227,48 @@ class _HomePageState extends State<HomePage> {
                         leading: Icon(Icons.description_outlined),
                         title: Text('Word (DOCX)'))),
               ]));
+
+  /// Abre el archivo generado con la app del sistema que lo pueda mostrar.
+  Future<void> _view(Output o) async {
+    final isPdf = o.file.endsWith('.pdf');
+    try {
+      final result = await OpenFilex.open(
+          store.file(o.file).path,
+          type: isPdf
+              ? 'application/pdf'
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      if (result.type != ResultType.done) {
+        _error('No hay una app para abrir este archivo. ${result.message}');
+      }
+    } catch (e) {
+      _error('No se pudo abrir el archivo: $e');
+    }
+  }
+
+  /// Guarda una copia en el teléfono; el usuario elige la carpeta (Descargas, etc.).
+  Future<void> _saveToPhone(Output o) async {
+    final ext = o.file.endsWith('.pdf') ? 'pdf' : 'docx';
+    try {
+      final bytes = await store.file(o.file).readAsBytes();
+      final path = await FilePicker.platform.saveFile(
+          dialogTitle: 'Guardar documento',
+          fileName: '${_safeName(o.name)}.$ext',
+          bytes: bytes,
+          type: FileType.custom,
+          allowedExtensions: [ext]);
+      if (path != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Documento guardado en el teléfono')));
+      }
+    } catch (e) {
+      _error('No se pudo guardar el archivo: $e');
+    }
+  }
+
+  String _safeName(String name) {
+    final clean = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    return clean.isEmpty ? 'Documento' : clean;
+  }
 
   Future<void> _share(Output o) async {
     try {
@@ -487,9 +531,11 @@ class _HomePageState extends State<HomePage> {
                         ? Icons.picture_as_pdf_outlined
                         : Icons.description_outlined,
                     color: accent),
-                onTap: () => _share(o),
+                onTap: () => _view(o),
                 trailing: PopupMenuButton<String>(
                     onSelected: (v) async {
+                      if (v == 'view') await _view(o);
+                      if (v == 'save') await _saveToPhone(o);
                       if (v == 'share') await _share(o);
                       if (v == 'rename') {
                         final name = await _name(o.name);
@@ -503,6 +549,10 @@ class _HomePageState extends State<HomePage> {
                         await _busy(() => store.deleteOutput(o));
                     },
                     itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'view', child: Text('Ver')),
+                          PopupMenuItem(
+                              value: 'save',
+                              child: Text('Guardar en el teléfono')),
                           PopupMenuItem(
                               value: 'share', child: Text('Compartir')),
                           PopupMenuItem(
