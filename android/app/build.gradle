@@ -6,9 +6,10 @@ plugins {
 android {
     namespace 'com.dokki.app'
     compileSdk 35
+    ndkVersion '28.2.13676358'
     defaultConfig {
         applicationId 'com.dokki.app'
-        minSdkVersion 21
+        minSdkVersion flutter.minSdkVersion
         targetSdkVersion 35
         versionCode flutter.versionCode
         versionName flutter.versionName
